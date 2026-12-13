@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Session, User } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { Profile } from '../types/database';
 
 interface AuthState {
@@ -20,31 +20,40 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   loading: true,
 
   initialize: async () => {
-    set({ loading: true });
-    const { data: { session } } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      set({ session, user: session.user });
-      await get().refreshProfile();
-    } else {
-      set({ session: null, user: null, profile: null });
+    if (!isSupabaseConfigured) {
+      set({ session: null, user: null, profile: null, loading: false });
+      return;
     }
 
-    supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-      set({ session: nextSession, user: nextSession?.user ?? null });
-      if (nextSession?.user) {
+    set({ loading: true });
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (session?.user) {
+        set({ session, user: session.user });
         await get().refreshProfile();
       } else {
-        set({ profile: null });
+        set({ session: null, user: null, profile: null });
       }
-    });
 
-    set({ loading: false });
+      supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+        set({ session: nextSession, user: nextSession?.user ?? null });
+        if (nextSession?.user) {
+          await get().refreshProfile();
+        } else {
+          set({ profile: null });
+        }
+      });
+    } catch (err) {
+      console.error('Auth init error:', err);
+    } finally {
+      set({ loading: false });
+    }
   },
 
   refreshProfile: async () => {
     const user = get().user;
-    if (!user) return;
+    if (!user || !isSupabaseConfigured) return;
     const { data } = await supabase
       .from('profiles')
       .select('id, email, full_name, role, kyc_status, balance, is_active')
@@ -54,7 +63,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async () => {
-    await supabase.auth.signOut();
+    if (isSupabaseConfigured) {
+      await supabase.auth.signOut();
+    }
     set({ session: null, user: null, profile: null });
   },
 }));
